@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>パーティクル花火シミュレーション</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+JP:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  body { font-family: 'Noto Sans JP', sans-serif; background: #000; }
+  #fireworksCanvas { cursor: crosshair; display: block; }
+</style>
+</head>
+<body class="text-white min-h-screen flex flex-col items-center py-6 px-4">
+<h1 class="text-3xl font-bold mb-4 text-yellow-300">パーティクル花火</h1>
+
+<div class="flex gap-6 flex-wrap justify-center w-full max-w-6xl">
+  <div class="flex flex-col items-center gap-2">
+    <canvas id="fireworksCanvas" width="640" height="520" aria-label="花火パーティクルシミュレーション" class="rounded-xl border border-gray-800"></canvas>
+    <div class="text-xs text-gray-500">クリックした場所で花火が打ち上がります</div>
+  </div>
+
+  <div class="bg-gray-900 border border-gray-700 rounded-xl p-5 flex flex-col gap-4 w-60">
+    <div class="flex items-center gap-2">
+      <input type="checkbox" id="autoMode" class="w-4 h-4" aria-label="自動打ち上げモード">
+      <label for="autoMode" class="text-sm font-bold">自動打ち上げ</label>
+    </div>
+
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">重力: <span id="gravVal">0.15</span></label>
+      <input type="range" id="gravSlider" min="1" max="50" value="15" class="w-full" aria-label="重力スライダー">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">爆発パーティクル数: <span id="partVal">120</span></label>
+      <input type="range" id="partSlider" min="30" max="300" step="10" value="120" class="w-full" aria-label="パーティクル数スライダー">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">爆発力: <span id="explosionVal">6</span></label>
+      <input type="range" id="explosionSlider" min="2" max="15" value="6" class="w-full" aria-label="爆発力スライダー">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">軌跡の長さ: <span id="trailVal">20</span></label>
+      <input type="range" id="trailSlider" min="5" max="60" value="20" class="w-full" aria-label="軌跡の長さスライダー">
+    </div>
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">空気抵抗: <span id="airVal">0.98</span></label>
+      <input type="range" id="airSlider" min="90" max="99" value="98" class="w-full" aria-label="空気抵抗スライダー">
+    </div>
+
+    <div>
+      <label class="text-xs text-gray-400 block mb-1">カラーモード</label>
+      <select id="colorMode" class="w-full bg-gray-700 text-white rounded px-2 py-1 text-sm" aria-label="カラーモード選択">
+        <option value="random">ランダム</option>
+        <option value="gold">ゴールド</option>
+        <option value="rainbow">レインボー</option>
+        <option value="fire">ファイア</option>
+        <option value="ice">アイス</option>
+      </select>
+    </div>
+
+    <button id="bigBang" class="bg-yellow-600 hover:bg-yellow-500 text-black font-bold py-2 rounded transition text-sm" aria-label="大爆発">🎆 大爆発！</button>
+    <button id="clearBtn" class="bg-gray-700 hover:bg-gray-600 text-white font-bold py-2 rounded transition text-sm" aria-label="画面クリア">クリア</button>
+
+    <div class="border-t border-gray-700 pt-2 text-xs text-gray-400 space-y-1">
+      <div>パーティクル数: <span id="particleCountDisplay" class="text-yellow-300">0</span></div>
+      <div>花火数: <span id="fireworkCountDisplay" class="text-orange-300">0</span></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('fireworksCanvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+
+let rockets = [];
+let particles = [];
+let autoInterval = null;
+
+function getParams() {
+  return {
+    grav: parseFloat(document.getElementById('gravSlider').value) / 100,
+    partCount: parseInt(document.getElementById('partSlider').value),
+    explosion: parseFloat(document.getElementById('explosionSlider').value),
+    trailLen: parseInt(document.getElementById('trailSlider').value),
+    air: parseFloat(document.getElementById('airSlider').value) / 100,
+    colorMode: document.getElementById('colorMode').value,
+  };
+}
+
+function randomHue() { return Math.floor(Math.random() * 360); }
+
+function getParticleColor(hue, colorMode) {
+  switch (colorMode) {
+    case 'random': return `hsl(${randomHue()},100%,60%)`;
+    case 'gold': return `hsl(${40 + Math.random()*30},100%,${50+Math.random()*30}%)`;
+    case 'rainbow': return `hsl(${hue},100%,60%)`;
+    case 'fire': return `hsl(${Math.random()*60},100%,${50+Math.random()*30}%)`;
+    case 'ice': return `hsl(${180+Math.random()*40},100%,${60+Math.random()*30}%)`;
+    default: return `hsl(${randomHue()},100%,60%)`;
+  }
+}
+
+class Rocket {
+  constructor(tx, ty) {
+    this.x = tx + (Math.random()-0.5)*40;
+    this.y = H;
+    this.tx = tx;
+    this.ty = ty + (Math.random()-0.5)*20;
+    const p = getParams();
+    const dist = Math.sqrt((this.x-this.tx)**2 + (this.y-this.ty)**2);
+    this.vx = (this.tx - this.x) / dist * 15 + (Math.random()-0.5)*2;
+    this.vy = (this.ty - this.y) / dist * 15;
+    this.hue = randomHue();
+    this.trail = [];
+    this.exploded = false;
+  }
+
+  update() {
+    const p = getParams();
+    this.trail.push({x: this.x, y: this.y});
+    if (this.trail.length > 15) this.trail.shift();
+    this.x += this.vx;
+    this.y += this.vy;
+    this.vy += p.grav * 0.5;
+    this.vx *= 0.99;
+
+    if (this.vy >= 0 || this.y <= this.ty) {
+      this.explode();
+      return false;
+    }
+    return true;
+  }
+
+  explode() {
+    if (this.exploded) return;
+    this.exploded = true;
+    const p = getParams();
+    const count = p.partCount;
+    for (let i = 0; i < count; i++) {
+      const angle = (i / count) * Math.PI * 2;
+      const speed = (0.5 + Math.random() * 0.5) * p.explosion;
+      const color = getParticleColor(this.hue + (Math.random()-0.5)*40, p.colorMode);
+      particles.push(new Particle(this.x, this.y, Math.cos(angle)*speed, Math.sin(angle)*speed, color, p.trailLen));
+    }
+    // 2次爆発（確率で）
+    if (Math.random() < 0.2) {
+      for (let i = 0; i < count/3; i++) {
+        const angle = Math.random() * Math.PI * 2;
+        const speed = (0.3 + Math.random() * 0.3) * p.explosion;
+        const color = getParticleColor((this.hue + 180) % 360, p.colorMode);
+        particles.push(new Particle(this.x, this.y, Math.cos(angle)*speed, Math.sin(angle)*speed, color, p.trailLen));
+      }
+    }
+  }
+
+  draw() {
+    // 軌跡
+    for (let i = 1; i < this.trail.length; i++) {
+      const alpha = i / this.trail.length;
+      ctx.globalAlpha = alpha * 0.7;
+      ctx.strokeStyle = `hsl(${this.hue},80%,70%)`;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(this.trail[i-1].x, this.trail[i-1].y);
+      ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 1;
+    // 先端
+    ctx.fillStyle = `hsl(${this.hue},100%,90%)`;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, 2, 0, Math.PI*2);
+    ctx.fill();
+  }
+}
+
+class Particle {
+  constructor(x, y, vx, vy, color, maxTrail) {
+    this.x = x; this.y = y;
+    this.vx = vx; this.vy = vy;
+    this.color = color;
+    this.alpha = 1;
+    this.trail = [];
+    this.maxTrail = maxTrail;
+    this.life = 1;
+    this.decay = 0.012 + Math.random() * 0.015;
+  }
+
+  update() {
+    const p = getParams();
+    this.trail.push({x: this.x, y: this.y});
+    if (this.trail.length > this.maxTrail) this.trail.shift();
+    this.vx *= p.air;
+    this.vy *= p.air;
+    this.vy += p.grav;
+    this.x += this.vx;
+    this.y += this.vy;
+    this.life -= this.decay;
+    this.alpha = Math.max(0, this.life);
+    return this.life > 0;
+  }
+
+  draw() {
+    // 発光軌跡
+    for (let i = 1; i < this.trail.length; i++) {
+      const t = i / this.trail.length;
+      ctx.globalAlpha = t * this.alpha * 0.6;
+      ctx.strokeStyle = this.color;
+      ctx.lineWidth = t * 2;
+      ctx.beginPath();
+      ctx.moveTo(this.trail[i-1].x, this.trail[i-1].y);
+      ctx.lineTo(this.trail[i].x, this.trail[i].y);
+      ctx.stroke();
+    }
+    // 粒子本体
+    ctx.globalAlpha = this.alpha;
+    ctx.fillStyle = this.color;
+    ctx.shadowColor = this.color;
+    ctx.shadowBlur = 4;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, 2, 0, Math.PI*2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.globalAlpha = 1;
+  }
+}
+
+function launchAt(x, y) {
+  rockets.push(new Rocket(x, y - 100));
+}
+
+function bigBang() {
+  for (let i = 0; i < 8; i++) {
+    setTimeout(() => {
+      const x = 80 + Math.random() * (W - 160);
+      const y = 100 + Math.random() * (H * 0.5);
+      launchAt(x, y);
+    }, i * 100);
+  }
+}
+
+let lastTime = 0;
+function animate(timestamp) {
+  const dt = timestamp - lastTime;
+  lastTime = timestamp;
+
+  // 背景フェード
+  ctx.fillStyle = 'rgba(0,0,0,0.2)';
+  ctx.fillRect(0, 0, W, H);
+
+  // ロケット更新
+  rockets = rockets.filter(r => { const alive = r.update(); r.draw(); return alive; });
+
+  // パーティクル更新
+  particles = particles.filter(p => { const alive = p.update(); p.draw(); return alive; });
+
+  document.getElementById('particleCountDisplay').textContent = particles.length;
+  document.getElementById('fireworkCountDisplay').textContent = rockets.length;
+
+  requestAnimationFrame(animate);
+}
+
+canvas.addEventListener('click', e => {
+  const rect = canvas.getBoundingClientRect();
+  const x = (e.clientX - rect.left) * (W / rect.width);
+  const y = (e.clientY - rect.top) * (H / rect.height);
+  launchAt(x, y);
+});
+
+document.getElementById('autoMode').addEventListener('change', function() {
+  if (this.checked) {
+    autoInterval = setInterval(() => {
+      const x = 60 + Math.random() * (W - 120);
+      const y = 80 + Math.random() * (H * 0.5);
+      launchAt(x, y);
+    }, 1200);
+  } else {
+    clearInterval(autoInterval);
+  }
+});
+
+document.getElementById('bigBang').addEventListener('click', bigBang);
+document.getElementById('clearBtn').addEventListener('click', () => {
+  rockets = []; particles = [];
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+});
+
+// スライダー表示更新
+document.getElementById('gravSlider').addEventListener('input', function() {
+  document.getElementById('gravVal').textContent = (parseInt(this.value)/100).toFixed(2);
+});
+document.getElementById('partSlider').addEventListener('input', function() {
+  document.getElementById('partVal').textContent = this.value;
+});
+document.getElementById('explosionSlider').addEventListener('input', function() {
+  document.getElementById('explosionVal').textContent = this.value;
+});
+document.getElementById('trailSlider').addEventListener('input', function() {
+  document.getElementById('trailVal').textContent = this.value;
+});
+document.getElementById('airSlider').addEventListener('input', function() {
+  document.getElementById('airVal').textContent = (parseInt(this.value)/100).toFixed(2);
+});
+
+ctx.fillStyle = '#000';
+ctx.fillRect(0, 0, W, H);
+requestAnimationFrame(animate);
+
+// 最初の花火
+setTimeout(bigBang, 500);
+</script>
+</body>
+</html>
